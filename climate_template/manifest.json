@@ -4,9 +4,9 @@
   "codeowners": ["@jcwillox"],
   "config_flow": true,
   "dependencies": ["template"],
-  "documentation": "https://github.com/WOOWTECH/woow_climate_component",
+  "documentation": "https://github.com/WOOWTECH/Woow_ha_entities_template/tree/main/climate_template",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/WOOWTECH/woow_climate_component/issues",
+  "issue_tracker": "https://github.com/WOOWTECH/Woow_ha_entities_template/issues",
   "requirements": [],
   "version": "1.4.1"
 }

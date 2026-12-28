@@ -4,9 +4,9 @@
   "codeowners": ["@alanlin"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/WOOWTECH/woow_fan_custom_component",
+  "documentation": "https://github.com/WOOWTECH/Woow_ha_entities_template/tree/main/woow_fan_entity",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/WOOWTECH/woow_fan_custom_component/issues",
+  "issue_tracker": "https://github.com/WOOWTECH/Woow_ha_entities_template/issues",
   "requirements": [],
   "version": "1.2.1"
 }
