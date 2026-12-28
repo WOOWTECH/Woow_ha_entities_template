@@ -1,0 +1,11 @@
+{
+  "domain": "template_light_composer",
+  "mode": "flow",
+  "answers": {
+    "user": {
+      "name": "CI Light"
+    },
+    "actions": {},
+    "advanced": {}
+  }
+}

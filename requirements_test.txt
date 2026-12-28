@@ -1,0 +1,6 @@
+# The components' own pytest suites (<component>/tests). One Home Assistant,
+# the version the boxes ship, and the pytest-homeassistant-custom-component
+# release built against it. CI installs these under Home Assistant's
+# package_constraints.txt.
+homeassistant==2026.7.2
+pytest-homeassistant-custom-component==0.13.346

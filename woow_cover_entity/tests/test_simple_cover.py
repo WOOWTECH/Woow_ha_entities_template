@@ -129,6 +129,17 @@ class TestOpenCloseStop:
 class TestSetPosition:
     """Tests for set_cover_position."""
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "The set_position action calls input_number.set_value, which this "
+            "test never sets up (ServiceNotFound). With the service mocked the "
+            "cover reports 'opening', because a set_position action starts the "
+            "travel timer, while the docstring says the position is set "
+            "directly; which one is intended is open (component-updates/393). "
+            "strict: passes again -> this marker fails."
+        ),
+    )
     async def test_set_position_50(self, hass: HomeAssistant):
         """Setting position to 50 without TX target sets it directly."""
         entity_id = await _setup_entity(

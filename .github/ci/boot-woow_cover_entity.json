@@ -1,0 +1,9 @@
+{
+  "domain": "woow_cover_entity",
+  "mode": "flow",
+  "answers": {
+    "user": {
+      "name": "CI Cover"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "domain": "climate_template",
+  "mode": "flow",
+  "answers": {
+    "user": {
+      "name": "CI Climate",
+      "temperature_sensor": "sensor.ci_temperature",
+      "heater": "input_boolean.ci_heater"
+    }
+  }
+}

@@ -1,0 +1,179 @@
+# Component CI — the minimum every WOOW custom integration gets (pipeline
+# decision Q599): hassfest, HACS validation, a syntax/import check and an
+# offline boot against the Home Assistant version the boxes ship (2026.7.2),
+# and the repo's own tests.
+#
+# This repo is a monorepo: each component sits at the root (climate_template/,
+# template_light_composer/, woow_cover_entity/, woow_fan_entity/), and
+# hacs-dist-sync.yml copies each one into its own WOOWTECH/hacs-<domain> repo,
+# because HACS takes one integration per repository. So every job runs once
+# per component, on the component staged the way Home Assistant loads it:
+# custom_components/<domain>/, without tests/, docs/ and .devcontainer/ — the
+# same files a shipped box carries.
+#
+# It replaces ci.yml and validate.yaml, which never passed here:
+# - `uv sync` had no pyproject.toml to read, so no test ever ran;
+# - black wanted to reformat 18 files, 11 of them shipped component code, and
+#   reformatting shipped code changes the bytes the boxes carry for no change
+#   in behaviour, so formatting is not enforced here;
+# - hassfest and the HACS action looked for custom_components/ at the root,
+#   which this repo does not have.
+#
+# HACS validates what users actually install: the dist repos. The HACS action
+# reads a repository through the GitHub API, not this checkout, so this job
+# says whether the published dist repo is valid, not whether this change is.
+#
+# The boot (`.github/ci/ha_component_check.py boot`) runs Home Assistant's own
+# bootstrap twice in a network namespace with a LAN interface and no route
+# out: once to create a config entry through the component's real config flow,
+# once to start again from the stored entry, which is how a shipped box boots.
+# Any ERROR or CRITICAL log line, or any WARNING about blocking, fails it.
+# What each boot creates is in .github/ci/boot-<domain>.json.
+#
+# The runner is pinned to ubuntu-24.04 because the system packages below are
+# named for it (libturbojpeg is libturbojpeg0 on later releases).
+name: component-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, so a change on Home Assistant's or HACS's side (hassfest and the
+  # HACS action are not pinned) shows up without anybody pushing here.
+  # GitHub disables a schedule after 60 days without a push to the default
+  # branch; re-enable it with `gh workflow enable component-ci`.
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: component-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  HA_VERSION: "2026.7.2"
+  # Home Assistant 2026.7 needs Python >=3.14.2.
+  PYTHON_VERSION: "3.14"
+
+jobs:
+  hassfest:
+    name: hassfest
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Stage the components as custom_components/<domain>
+        run: |
+          for domain in climate_template template_light_composer woow_cover_entity woow_fan_entity; do
+            mkdir -p "$RUNNER_TEMP/stage/custom_components/$domain"
+            rsync -a --exclude tests --exclude docs --exclude .devcontainer \
+              --exclude __pycache__ "$domain/" "$RUNNER_TEMP/stage/custom_components/$domain/"
+          done
+      - name: hassfest
+        run: docker run --rm -v "$RUNNER_TEMP/stage:/github/workspace" ghcr.io/home-assistant/hassfest
+
+  hacs:
+    name: HACS (${{ matrix.domain }} dist repo)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        domain: [climate_template, template_light_composer, woow_cover_entity, woow_fan_entity]
+    steps:
+      - name: HACS validation
+        uses: hacs/action@main
+        with:
+          category: integration
+          repository: WOOWTECH/hacs-${{ matrix.domain }}
+          comment: false
+
+  home-assistant:
+    name: Home Assistant 2026.7.2 — ${{ matrix.domain }} imports and offline boot
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        domain: [climate_template, template_light_composer, woow_cover_entity, woow_fan_entity]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # Home Assistant's default integrations shell out to ffmpeg and load
+      # libturbojpeg; without them they log ERRORs that are about this runner,
+      # not about the component.
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg libturbojpeg
+
+      # Everything the boot imports is installed here, online and under Home
+      # Assistant's own constraints, so the boot itself can run with pip off
+      # and no network.
+      - name: Install Home Assistant and the boot's requirements
+        run: |
+          python -m pip install --disable-pip-version-check "homeassistant==${HA_VERSION}"
+          constraints="$(python -c 'import homeassistant, os; print(os.path.join(os.path.dirname(homeassistant.__file__), "package_constraints.txt"))')"
+          python .github/ci/ha_component_check.py requirements "${{ matrix.domain }}" > "$RUNNER_TEMP/boot-requirements.txt"
+          cat "$RUNNER_TEMP/boot-requirements.txt"
+          python -m pip install --disable-pip-version-check -r "$RUNNER_TEMP/boot-requirements.txt" -c "$constraints"
+
+      - name: Syntax and imports
+        run: python .github/ci/ha_component_check.py imports "${{ matrix.domain }}"
+
+      # Ubuntu 24.04 stops unprivileged users creating namespaces; the boot
+      # needs one for its network.
+      - name: Allow an unprivileged network namespace
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Offline boot (create the entry, then restart from it)
+        run: >-
+          python .github/ci/ha_component_check.py boot "${{ matrix.domain }}"
+          --spec ".github/ci/boot-${{ matrix.domain }}.json" --offline
+          --keep "$RUNNER_TEMP/boot"
+
+      - name: Upload boot logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-logs-${{ matrix.domain }}
+          path: ${{ runner.temp }}/boot
+          retention-days: 14
+          if-no-files-found: ignore
+
+  tests:
+    name: tests (${{ matrix.domain }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # template_light_composer has no tests/ yet.
+        domain: [climate_template, woow_cover_entity, woow_fan_entity]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check "homeassistant==${HA_VERSION}"
+          constraints="$(python -c 'import homeassistant, os; print(os.path.join(os.path.dirname(homeassistant.__file__), "package_constraints.txt"))')"
+          python -m pip install --disable-pip-version-check -r requirements_test.txt -c "$constraints"
+
+      # The tests import `custom_components.<domain>`, so the component goes
+      # where that name resolves. test_e2e_live*.py drive a live Home
+      # Assistant over REST and are scripts, not part of the suite.
+      - name: pytest
+        run: |
+          mkdir -p "$RUNNER_TEMP/run/custom_components"
+          cp -r "${{ matrix.domain }}" "$RUNNER_TEMP/run/custom_components/"
+          touch "$RUNNER_TEMP/run/custom_components/__init__.py"
+          cd "$RUNNER_TEMP/run"
+          python -m pytest -q -p no:cacheprovider --rootdir=. -o asyncio_mode=auto \
+            --ignore-glob='*test_e2e_live*' "custom_components/${{ matrix.domain }}/tests"
