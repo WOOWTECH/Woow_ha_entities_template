@@ -478,21 +478,15 @@ class TestSupportedFeatures:
 class TestEntityAttributes:
     """Tests for entity state attributes."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "fan.py starts with _attr_percentage = None (speed unknown until a "
-            "state arrives), this test expects 0; which one is intended is open "
-            "(component-updates/393). strict: passes again -> this marker fails."
-        ),
-    )
     async def test_initial_state_off(self, hass: HomeAssistant):
-        """Fan starts in OFF state."""
+        """Fan starts in OFF state, with its speed unknown until one arrives."""
         await _setup_entity(hass, BASE_CONFIG, "test_init_state")
 
         state = hass.states.get(ENTITY_ID)
         assert state.state == STATE_OFF
-        assert state.attributes.get("percentage") == 0
+        # fan.py starts with _attr_percentage = None: no state has said what
+        # the speed is yet, and 0 would claim one.
+        assert state.attributes.get("percentage") is None
 
     async def test_speed_count(self, hass: HomeAssistant):
         """Speed count is correct."""

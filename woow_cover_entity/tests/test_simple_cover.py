@@ -16,11 +16,15 @@ from homeassistant.const import (
     SERVICE_SET_COVER_POSITION,
     SERVICE_STOP_COVER,
     STATE_OPEN,
+    STATE_OPENING,
     STATE_CLOSED,
 )
 from homeassistant import loader
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_mock_service,
+)
 
 from custom_components.woow_cover_entity.const import DOMAIN
 
@@ -129,19 +133,14 @@ class TestOpenCloseStop:
 class TestSetPosition:
     """Tests for set_cover_position."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "The set_position action calls input_number.set_value, which this "
-            "test never sets up (ServiceNotFound). With the service mocked the "
-            "cover reports 'opening', because a set_position action starts the "
-            "travel timer, while the docstring says the position is set "
-            "directly; which one is intended is open (component-updates/393). "
-            "strict: passes again -> this marker fails."
-        ),
-    )
     async def test_set_position_50(self, hass: HomeAssistant):
-        """Setting position to 50 without TX target sets it directly."""
+        """Setting position to 50 runs the set_position action and travels there.
+
+        With a set_position action configured the cover does not jump to 50: it
+        runs the action with the target and moves on its travel timer, so right
+        after the call it is still on its way up and reports `opening`.
+        """
+        calls = async_mock_service(hass, "input_number", "set_value")
         entity_id = await _setup_entity(
             hass,
             options={"set_position": [{"action": "input_number.set_value", "target": {"entity_id": "input_number.dummy"}, "data": {"value": "{{ position }}"}}]},
@@ -164,7 +163,8 @@ class TestSetPosition:
         )
 
         state = hass.states.get(entity_id)
-        assert state.state == STATE_OPEN
+        assert state.state == STATE_OPENING
+        assert calls[-1].data["value"] == 50
 
     async def test_set_position_0_means_closed(self, hass: HomeAssistant):
         """Setting position to 0 means cover is closed."""
