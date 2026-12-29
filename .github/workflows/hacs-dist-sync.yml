@@ -4,9 +4,29 @@ name: HACS dist sync
 # 對應表在 repo 根目錄 hacs-dist.json。發佈 repo 只是鏡像，請勿直接編輯。
 # 版本：以各整合 manifest.json 的 version 為準；version 變更時自動在發佈 repo 打 tag + Release，
 #       HACS 端才會看到新版本。只改 code 不 bump version → 只更新 main，HACS 使用者不會收到更新。
+#
+# Publishing waits for CI. This workflow no longer runs on push: it runs when
+# component-ci finishes for a push to main, and the `gate` job publishes only
+# if
+# - that run's commit is still the tip of main (an older run that finishes
+#   late must not publish over a newer commit), and
+# - every job of that run passed, except the HACS jobs. Those validate the
+#   dist repos as they are now, not this commit, so a broken dist repo would
+#   otherwise block the very sync that fixes it.
+# A manual run (workflow_dispatch, on main) goes through the same gate: it
+# looks up component-ci's push run for the tip of main.
+#
+# Each target is idempotent: re-running syncs main again, creates the tag
+# v<version> if it is missing, and creates the Release if it is missing, even
+# when the tag already exists (a run that died between the two).
+#
+# Note: GitHub runs a workflow_run workflow from the default branch, so this
+# gate applies from the commit that merges it onward.
 
 on:
-  push:
+  workflow_run:
+    workflows: [component-ci]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -18,18 +38,68 @@ permissions:
   contents: read
 
 jobs:
+  gate:
+    if: >-
+      (github.event_name == 'workflow_run'
+       && github.event.workflow_run.event == 'push'
+       && github.event.workflow_run.head_branch == 'main')
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - id: check
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          tip=$(gh api "repos/$repo/commits/main" --jq .sha)
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            sha="$RUN_SHA"
+            run_id="$RUN_ID"
+          else
+            sha="$tip"
+            run_id=$(gh api "repos/$repo/actions/workflows/component-ci.yml/runs?head_sha=$sha&event=push&status=completed" \
+              --jq '.workflow_runs[0].id // empty')
+            [ -n "$run_id" ] || { echo "::error::component-ci has no finished push run for $sha"; exit 1; }
+          fi
+          if [ "$sha" != "$tip" ]; then
+            echo "::error::component-ci ran on $sha, but main is now $tip; the run for $tip publishes"
+            exit 1
+          fi
+          gh api "repos/$repo/actions/runs/$run_id/jobs" --paginate \
+            --jq '.jobs[] | [.name, (.conclusion // "unfinished")] | @tsv' > jobs.tsv
+          cat jobs.tsv
+          required=$(grep -v $'^HACS' jobs.tsv || true)
+          [ -n "$required" ] || { echo "::error::run $run_id has no jobs besides HACS"; exit 1; }
+          if printf '%s\n' "$required" | grep -qv $'\tsuccess$'; then
+            echo "::error::component-ci run $run_id did not pass for $sha; nothing is published"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   matrix:
-    runs-on: ubuntu-latest
+    needs: gate
+    runs-on: ubuntu-24.04
     outputs:
       targets: ${{ steps.load.outputs.targets }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
       - id: load
         run: echo "targets=$(jq -c '.targets' hacs-dist.json)" >> "$GITHUB_OUTPUT"
 
   sync:
-    needs: matrix
-    runs-on: ubuntu-latest
+    needs: [gate, matrix]
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -40,10 +110,13 @@ jobs:
       DOMAIN: ${{ matrix.target.domain }}
       DIST_REPO: ${{ matrix.target.repo }}
       DIST_NAME: ${{ matrix.target.name }}
+      SRC_SHA: ${{ needs.gate.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.gate.outputs.sha }}
           path: src
+          persist-credentials: false
 
       - name: Stage dist tree
         run: |
@@ -71,7 +144,7 @@ jobs:
             echo
             echo "- Domain: \`$DOMAIN\`"
             echo "- Version: \`$VERSION\`"
-            echo "- Synced from commit: [\`${GITHUB_SHA::7}\`](https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA})"
+            echo "- Synced from commit: [\`${SRC_SHA::7}\`](https://github.com/${GITHUB_REPOSITORY}/commit/${SRC_SHA})"
             if [ -n "$DEPS" ]; then echo "- Requires (install first via HACS): \`$DEPS\`"; fi
             echo
             echo "## Install via HACS"
@@ -98,14 +171,19 @@ jobs:
           if git diff --cached --quiet; then
             echo "no content changes"
           else
-            git commit -q -m "sync ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}: ${DOMAIN} v${VERSION}"
+            git commit -q -m "sync ${GITHUB_REPOSITORY}@${SRC_SHA::7}: ${DOMAIN} v${VERSION}"
             git push -q origin main
           fi
+          notes="Synced from https://github.com/${GITHUB_REPOSITORY}/commit/${SRC_SHA} — changelog lives in the source repo."
           if git ls-remote --tags origin "refs/tags/v${VERSION}" | grep -q .; then
-            echo "tag v${VERSION} already exists — skip release"
+            echo "tag v${VERSION} already exists"
           else
             git tag "v${VERSION}"
             git push -q origin "v${VERSION}"
-            gh release create "v${VERSION}" --repo "$DIST_REPO" --title "v${VERSION}" \
-              --notes "Synced from https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA} — changelog lives in the source repo."
+          fi
+          if gh release view "v${VERSION}" --repo "$DIST_REPO" >/dev/null 2>&1; then
+            echo "release v${VERSION} already exists"
+          else
+            gh release create "v${VERSION}" --repo "$DIST_REPO" --verify-tag \
+              --title "v${VERSION}" --notes "$notes"
           fi
