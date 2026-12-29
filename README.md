@@ -264,7 +264,7 @@ graph TB
 - Template caching for performance
 - Blocking service calls for state reliability
 
-**Version:** 1.2.0 | **Config Flow:** Yes | **Depends:** none
+**Version:** 1.2.2 | **Config Flow:** Yes | **Depends:** none
 
 ---
 
@@ -279,7 +279,7 @@ graph TB
 - UUID-based unique IDs
 - Graceful action failure handling
 
-**Version:** 1.0.1 | **Config Flow:** Yes | **Depends:** light | **Min HA:** 2024.1.0
+**Version:** 1.0.3 | **Config Flow:** Yes | **Depends:** light
 
 ---
 
@@ -295,7 +295,7 @@ graph TB
 - Full RestoreEntity support — survives HA restarts
 - Safe None guard for unavailable cooler entities
 
-**Version:** 1.4.0 | **Config Flow:** Yes | **Depends:** template
+**Version:** 1.4.2 | **Config Flow:** Yes | **Depends:** template
 
 ---
 
@@ -310,7 +310,7 @@ graph TB
 - Both slider and button UI modes
 - Config flow input validation with error messages
 
-**Version:** 1.0.0 | **Config Flow:** Yes | **Depends:** none
+**Version:** 1.0.2 | **Config Flow:** Yes | **Depends:** none
 
 ---
 

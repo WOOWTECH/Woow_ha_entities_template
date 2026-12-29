@@ -1,14 +1,17 @@
 {
   "domain": "template_light_composer",
   "name": "Template Light Composer",
-  "version": "1.0.2",
-  "documentation": "https://github.com/WOOWTECH/template_light_composer",
-  "issue_tracker": "https://github.com/WOOWTECH/template_light_composer/issues",
-  "dependencies": ["light"],
+  "codeowners": [
+    "@WOOWTECH"
+  ],
   "config_flow": true,
-  "codeowners": ["@WOOWTECH"],
-  "iot_class": "calculated",
+  "dependencies": [
+    "light"
+  ],
+  "documentation": "https://github.com/WOOWTECH/Woow_ha_entities_template/tree/main/template_light_composer",
   "integration_type": "device",
-  "homeassistant": "2024.1.0",
-  "requirements": []
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/WOOWTECH/Woow_ha_entities_template/issues",
+  "requirements": [],
+  "version": "1.0.3"
 }

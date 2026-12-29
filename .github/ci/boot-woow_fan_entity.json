@@ -1,0 +1,9 @@
+{
+  "domain": "woow_fan_entity",
+  "mode": "flow",
+  "answers": {
+    "user": {
+      "name": "CI Fan"
+    }
+  }
+}
